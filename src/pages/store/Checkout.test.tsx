@@ -7,7 +7,7 @@ import Checkout from './Checkout';
 import { createTestQueryClient } from '@/test/utils';
 import { getPublicStore } from '@/api/store';
 import { getCart, addToCart } from '@/api/cart';
-import { placeOrder, cancelOrder } from '@/api/orders';
+import { placeOrder, cancelOrder, recoverCheckoutRequest } from '@/api/orders';
 import { validateCoupon } from '@/api/coupons';
 import { listAddresses } from '@/api/addresses';
 import type {
@@ -20,7 +20,7 @@ import type {
 
 vi.mock('@/api/store', () => ({ getPublicStore: vi.fn() }));
 vi.mock('@/api/cart', () => ({ getCart: vi.fn(), addToCart: vi.fn() }));
-vi.mock('@/api/orders', () => ({ placeOrder: vi.fn(), verifyRazorpayPayment: vi.fn(), cancelOrder: vi.fn() }));
+vi.mock('@/api/orders', () => ({ placeOrder: vi.fn(), recoverCheckoutRequest: vi.fn(), verifyRazorpayPayment: vi.fn(), cancelOrder: vi.fn() }));
 vi.mock('@/api/coupons', () => ({ validateCoupon: vi.fn() }));
 vi.mock('@/api/addresses', () => ({ listAddresses: vi.fn(), addAddress: vi.fn() }));
 vi.mock('@/lib/razorpay', () => ({ loadRazorpay: vi.fn() }));
@@ -132,10 +132,45 @@ function renderCheckout() {
 beforeEach(() => {
   vi.clearAllMocks();
   localStorage.clear();
+  sessionStorage.clear();
+  refresh.mockResolvedValue(undefined);
   storeMock.mockResolvedValue(store());
   cartMock.mockResolvedValue(cart());
   addressesMock.mockResolvedValue([address()]);
   validateCouponMock.mockResolvedValue(couponPreview());
+});
+
+describe('WhatsApp checkout', () => {
+  it('offers discussion independently of online payments and reuses the key after a network failure', async () => {
+    storeMock.mockResolvedValue(store({ codEnabled: false, onlinePaymentEnabled: false,
+      whatsappCheckoutEnabled: true, whatsappCheckoutNumber: '+919876543210' }));
+    placeMock.mockRejectedValueOnce(new TypeError('Offline')).mockResolvedValueOnce(codOrder({ paymentMethod: 'NEGOTIATED' }));
+    const user = userEvent.setup();
+    renderCheckout();
+    await screen.findByText('Delivery address');
+    await user.click(await screen.findByRole('radio', { name: /Home/i }));
+    await user.click(screen.getByRole('button', { name: 'Continue to review' }));
+    expect(await screen.findByRole('radio', { name: /Discuss on WhatsApp/i })).toBeChecked();
+    expect(screen.queryByText('Cash on Delivery')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Save order request' }));
+    await waitFor(() => expect(placeMock).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save order request' })).toBeEnabled());
+    await user.click(screen.getByRole('button', { name: 'Save order request' }));
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/orders/o1'));
+    expect(placeMock.mock.calls[0][0]).toMatchObject({ checkoutIntent: 'WHATSAPP_DISCUSS', idempotencyKey: expect.any(String) });
+    expect(placeMock.mock.calls[0][0]).not.toHaveProperty('paymentMethod');
+    expect(placeMock.mock.calls[1][0].idempotencyKey).toBe(placeMock.mock.calls[0][0].idempotencyKey);
+  });
+
+  it('recovers an already saved request when the cart was cleared before the response arrived', async () => {
+    sessionStorage.setItem('amanly-whatsapp-checkout:royal:visitor', 'pending-key');
+    cartMock.mockResolvedValue({ ...cart(), items: [], totalAmount: 0 });
+    vi.mocked(recoverCheckoutRequest).mockResolvedValue(codOrder({ paymentMethod: 'NEGOTIATED' }));
+    renderCheckout();
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/orders/o1', { replace: true }));
+    expect(recoverCheckoutRequest).toHaveBeenCalledWith('pending-key');
+    expect(placeMock).not.toHaveBeenCalled();
+  });
 });
 
 describe('Checkout (WP-2.5)', () => {

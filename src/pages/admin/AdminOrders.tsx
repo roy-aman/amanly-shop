@@ -3,7 +3,8 @@ import { useNavigate } from 'react-router-dom';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { ShoppingBag } from 'lucide-react';
 import { adminOrders } from '@/api/admin';
-import type { OrderPaymentStatus, OrderStatus } from '@/lib/types';
+import type { NegotiationState, OrderPaymentStatus, OrderStatus } from '@/lib/types';
+import { NegotiationBadge } from '@/components/NegotiationSummary';
 import { formatDateTime, money, orderRef, titleCase } from '@/lib/format';
 import { Card, EmptyState, Input, PageHeader, Pagination, Select, SkeletonTable } from '@/components/ui';
 import { OrderStatusBadge } from '@/components/StatusBadge';
@@ -17,6 +18,7 @@ export default function AdminOrders() {
   const [page, setPage] = useState(0);
   const [status, setStatus] = useState<OrderStatus | 'ALL'>('ALL');
   const [paymentStatus, setPaymentStatus] = useState<OrderPaymentStatus | 'ALL'>('ALL');
+  const [negotiationState, setNegotiationState] = useState<NegotiationState | 'ALL'>('ALL');
   const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
 
@@ -30,7 +32,7 @@ export default function AdminOrders() {
   }, [searchInput]);
 
   const { data, isLoading, isError, error } = useQuery({
-    queryKey: ['admin', 'orders', { page, status, paymentStatus, search }],
+    queryKey: ['admin', 'orders', { page, status, paymentStatus, negotiationState, search }],
     queryFn: () =>
       adminOrders.list({
         page,
@@ -38,13 +40,14 @@ export default function AdminOrders() {
         sort: 'createdAt,desc',
         status: status === 'ALL' ? undefined : status,
         paymentStatus: paymentStatus === 'ALL' ? undefined : paymentStatus,
+        negotiationState: negotiationState === 'ALL' ? undefined : negotiationState,
         search: search || undefined,
       }),
     placeholderData: keepPreviousData,
   });
 
   const rows = data?.content ?? [];
-  const hasFilters = status !== 'ALL' || paymentStatus !== 'ALL' || search !== '';
+  const hasFilters = status !== 'ALL' || paymentStatus !== 'ALL' || negotiationState !== 'ALL' || search !== '';
 
   return (
     <div>
@@ -97,6 +100,18 @@ export default function AdminOrders() {
               ))}
             </Select>
           </div>
+          <div>
+            <label className="mb-1 block text-xs text-slate-500">WhatsApp agreement</label>
+            <Select aria-label="WhatsApp agreement" value={negotiationState} onChange={(e) => {
+              setNegotiationState(e.target.value as NegotiationState | 'ALL');
+              setPage(0);
+            }}>
+              <option value="ALL">All orders</option>
+              <option value="AWAITING_AGREEMENT">Awaiting agreement</option>
+              <option value="CONFIRMED">Confirmed agreement</option>
+              <option value="CANCELLED">Cancelled request</option>
+            </Select>
+          </div>
           <div className="flex items-end">
             <p className="text-xs text-slate-500">
               {data ? `${data.totalElements} order${data.totalElements === 1 ? '' : 's'}` : ''}
@@ -139,9 +154,10 @@ export default function AdminOrders() {
                     <td className="px-3 py-3 text-slate-400">{formatDateTime(o.createdAt)}</td>
                     <td className="px-3 py-3 text-slate-300">{o.itemCount}</td>
                     <td className="px-3 py-3 font-medium text-slate-100">{money(o.totalAmount, o.currency)}</td>
-                    <td className="px-3 py-3 text-slate-400">{titleCase(o.paymentMethod)}</td>
+                    <td className="px-3 py-3 text-slate-400">{o.negotiationState ? 'WhatsApp' : titleCase(o.paymentMethod)}</td>
                     <td className="px-3 py-3">
-                      <OrderStatusBadge status={o.status} />
+                      {o.negotiationState === 'AWAITING_AGREEMENT' ? <NegotiationBadge state={o.negotiationState} /> : <OrderStatusBadge status={o.status} />}
+                      {o.negotiationState && o.negotiationState !== 'AWAITING_AGREEMENT' && <div className="mt-1"><NegotiationBadge state={o.negotiationState} /></div>}
                     </td>
                     <td className="px-3 py-3 text-slate-400">
                       {[o.shippingCity, o.shippingCountry].filter(Boolean).join(', ') || '—'}

@@ -12,6 +12,8 @@ import { DetailSkeleton } from '@/components/RouteSkeletons';
 import { useDocumentTitle } from '@/lib/useDocumentTitle';
 import { OrderStatusBadge, PaymentStatusBadge } from '@/components/StatusBadge';
 import { OrderTotals } from '@/components/OrderTotals';
+import { NegotiationBadge } from '@/components/NegotiationSummary';
+import NegotiatedOrderControls from './NegotiatedOrderControls';
 
 const NEXT_TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
   PENDING: ['PROCESSING', 'CANCELLED'],
@@ -77,7 +79,10 @@ export default function AdminOrderDetail() {
     );
   }
 
-  const transitions = NEXT_TRANSITIONS[order.status];
+  const transitions = NEXT_TRANSITIONS[order.status].filter((next) => {
+    if (order.negotiation?.state === 'AWAITING_AGREEMENT' && next !== 'CANCELLED') return false;
+    return !(next === 'CANCELLED' && order.negotiation && order.negotiation.receivedAmount > 0);
+  });
   const addr = order.shippingAddress;
 
   return (
@@ -91,7 +96,7 @@ export default function AdminOrderDetail() {
         subtitle={`Placed ${formatDateTime(order.createdAt)}`}
         action={
           <div className="flex items-center gap-2">
-            <OrderStatusBadge status={order.status} />
+            {order.negotiation?.state === 'AWAITING_AGREEMENT' ? <NegotiationBadge state={order.negotiation.state} /> : <OrderStatusBadge status={order.status} />}
             <PaymentStatusBadge status={order.paymentStatus} />
           </div>
         }
@@ -175,11 +180,12 @@ export default function AdminOrderDetail() {
             <dl className="space-y-2 text-sm">
               <div className="flex justify-between">
                 <dt className="text-slate-500">Payment method</dt>
-                <dd className="text-slate-300">{titleCase(order.paymentMethod)}</dd>
+                <dd className="text-slate-300">{order.negotiation ? 'WhatsApp discussion' : titleCase(order.paymentMethod)}</dd>
               </div>
               <div className="flex justify-between">
                 <dt className="text-slate-500">Payment status</dt>
-                <dd><PaymentStatusBadge status={order.paymentStatus} /></dd>
+                <dd>{order.negotiation && order.negotiation.receivedAmount > 0 && (order.negotiation.outstandingAmount ?? 0) > 0
+                  ? <span className="text-warning-300">Partially paid</span> : <PaymentStatusBadge status={order.paymentStatus} />}</dd>
               </div>
               <div className="flex justify-between">
                 <dt className="text-slate-500">Order status</dt>
@@ -205,7 +211,7 @@ export default function AdminOrderDetail() {
             <p className="mb-4 text-xs text-slate-500">Current: {titleCase(order.status)}</p>
             {transitions.length === 0 ? (
               <p className="rounded-lg border border-ink-700 bg-ink-850 p-3 text-sm text-slate-400">
-                No further transitions available from {titleCase(order.status)}.
+                {order.negotiation?.state === 'AWAITING_AGREEMENT' ? 'Confirm the agreement before updating fulfillment.' : `No further transitions available from ${titleCase(order.status)}.`}
               </p>
             ) : (
               <div className="flex flex-col gap-2">
@@ -236,7 +242,7 @@ export default function AdminOrderDetail() {
             )}
           </Card>
 
-          <Card className="p-5">
+          {order.negotiation ? <NegotiatedOrderControls order={order} key={order.id} /> : <Card className="p-5">
             <h2 className="mb-1 text-sm font-semibold text-slate-200">Manage payment</h2>
             <p className="mb-4 flex items-center gap-2 text-xs text-slate-500">
               Current: <PaymentStatusBadge status={order.paymentStatus} />
@@ -285,7 +291,7 @@ export default function AdminOrderDetail() {
                 This order has been refunded — no further payment actions.
               </p>
             )}
-          </Card>
+          </Card>}
         </div>
       </div>
 

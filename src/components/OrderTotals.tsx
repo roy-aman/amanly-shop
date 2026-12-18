@@ -49,14 +49,20 @@ export function OrderTotals({ order, className }: { order: OrderResponse; classN
         </div>
       )}
 
+      {order.negotiation && order.negotiation.agreedTotal != null && order.negotiation.agreedTotal !== order.negotiation.estimatedTotal && (
+        <div className="flex items-center justify-between">
+          <dt className="text-slate-400">Agreed adjustment</dt>
+          <dd>{money(order.negotiation.agreedTotal - order.negotiation.estimatedTotal, c)}</dd>
+        </div>
+      )}
       <div className="flex items-center justify-between border-t border-ink-700 pt-2 text-base font-bold">
-        <span className="text-slate-300">Total</span>
+        <span className="text-slate-300">{order.negotiation ? order.negotiation.agreedTotal == null ? 'Estimated total' : 'Agreed total' : 'Total'}</span>
         <span className="text-h3 text-slate-100">{money(t.total, c)}</span>
       </div>
 
       {t.hasTax && t.taxInclusive && (
         <p className="text-caption text-slate-500">
-          Includes {money(t.tax, c)} tax{t.taxRatePercent ? ` at ${t.taxRatePercent}%` : ''}.
+          {order.negotiation ? 'Original estimate includes' : 'Includes'} {money(t.tax, c)} tax{t.taxRatePercent ? ` at ${t.taxRatePercent}%` : ''}.
         </p>
       )}
     </dl>

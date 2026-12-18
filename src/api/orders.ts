@@ -13,6 +13,9 @@ const P = '/api/v1/orders';
 export function placeOrder(body: PlaceOrderRequest): Promise<OrderResponse> {
   return request('POST', P, { body, auth: true });
 }
+export function recoverCheckoutRequest(key: string): Promise<OrderResponse> {
+  return request('GET', `${P}/checkout-request/${encodeURIComponent(key)}`, { auth: true });
+}
 export function listOrders(params: { page?: number; size?: number; sort?: string } = {}): Promise<Page<OrderSummaryResponse>> {
   return request('GET', `${P}${buildQuery(params)}`, { auth: true });
 }

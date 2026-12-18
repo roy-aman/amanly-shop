@@ -17,7 +17,40 @@ export type OrderStatus = 'PENDING' | 'PROCESSING' | 'SHIPPED' | 'DELIVERED' | '
 export type OrderPaymentStatus = 'PENDING' | 'PAID' | 'FAILED' | 'PARTIALLY_REFUNDED' | 'REFUNDED';
 /** MANUAL_UPI: the customer pays the store's own UPI id directly and quotes a token to staff, who
  *  verify receipt themselves and mark the order paid — no gateway, no automatic verification. */
-export type PaymentMethod = 'CASH' | 'UPI' | 'RAZORPAY' | 'MANUAL_UPI';
+export type PaymentMethod = 'CASH' | 'UPI' | 'RAZORPAY' | 'MANUAL_UPI' | 'NEGOTIATED';
+export type CheckoutIntent = 'PAY_NOW' | 'CASH_ON_DELIVERY' | 'WHATSAPP_DISCUSS';
+export type NegotiationState = 'AWAITING_AGREEMENT' | 'CONFIRMED' | 'CANCELLED';
+export type ReceiptMethod = 'CASH' | 'UPI' | 'BANK_TRANSFER' | 'CARD' | 'OTHER';
+export interface OrderReceipt {
+  id: string;
+  amount: number;
+  method: ReceiptMethod;
+  reference: string | null;
+  paidAt: string;
+  recordedAt: string;
+  recordedBy: string | null;
+  reversesReceiptId: string | null;
+}
+export interface OrderNegotiation {
+  state: NegotiationState;
+  estimatedTotal: number;
+  agreedTotal: number | null;
+  receivedAmount: number;
+  outstandingAmount: number | null;
+  confirmedAt: string | null;
+  whatsappNumber: string | null;
+  message: string | null;
+  receipts: OrderReceipt[];
+  agreedBy: string | null;
+  agreedAt: string | null;
+}
+export interface OrderReceiptRequest {
+  amount: number;
+  method: ReceiptMethod;
+  reference: string | null;
+  paidAt: string;
+  idempotencyKey: string;
+}
 export type StoreStatus = 'ACTIVE' | 'SUSPENDED' | 'CLOSED';
 /** DELIVERY (default, full address required) or PICKUP (collect in person, no address needed). */
 export type DeliveryMethod = 'DELIVERY' | 'PICKUP';
@@ -614,6 +647,7 @@ export interface OrderResponse {
    *  opted in yet (manualUpiPayment/manualUpiToken are still null) — call enableManualUpiForOrder
    *  to generate one and let the customer pay early via UPI instead of at the door. */
   manualUpiPayAvailable?: boolean;
+  negotiation?: OrderNegotiation | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -631,6 +665,7 @@ export interface OrderSummaryResponse {
   shippingCity: string | null;
   shippingCountry: string | null;
   createdAt: string;
+  negotiationState?: NegotiationState | null;
 }
 
 export interface PlaceOrderRequest {
@@ -638,6 +673,8 @@ export interface PlaceOrderRequest {
   shippingAddress: ShippingAddressRequest;
   notes?: string | null;
   paymentMethod?: PaymentMethod;
+  checkoutIntent?: CheckoutIntent;
+  idempotencyKey?: string;
   /** Optional coupon code (WP-3.4). Re-validated authoritatively at placement
    *  against the server cart; an invalid coupon REJECTS the order (never silently
    *  dropped), so only send a code the preview reported valid. */
@@ -675,6 +712,8 @@ export interface RazorpayVerifyRequest {
  * the placed `OrderResponse` stays authoritative.
  */
 export interface PublicStoreResponse {
+  whatsappCheckoutEnabled?: boolean;
+  whatsappCheckoutNumber?: string | null;
   /** Tenant key. Namespaces anything this browser persists for this store. */
   slug: string;
   name: string;
@@ -754,6 +793,8 @@ export interface PublicStoreResponse {
 }
 
 export interface StoreSettingsResponse {
+  whatsappCheckoutEnabled?: boolean;
+  whatsappCheckoutNumber?: string | null;
   id: string;
   slug: string;
   name: string;

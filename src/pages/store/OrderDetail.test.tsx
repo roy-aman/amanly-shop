@@ -43,6 +43,24 @@ beforeEach(() => {
   vi.clearAllMocks();
 });
 
+describe('Negotiated order details', () => {
+  it('opens a safe prefilled WhatsApp draft and shows verified balance', async () => {
+    const message = 'Discuss ORD-123: 2 x Ring & size M';
+    getOrderMock.mockResolvedValue(order({ paymentMethod: 'NEGOTIATED', negotiation: {
+      state: 'AWAITING_AGREEMENT', estimatedTotal: 85, agreedTotal: 100, receivedAmount: 25, outstandingAmount: 75,
+      confirmedAt: null, whatsappNumber: '+919876543210', message, receipts: [], agreedBy: null, agreedAt: null,
+    } }));
+    renderWithProviders(<OrderDetail />);
+    const link = await screen.findByRole('link', { name: /Send order on WhatsApp/i });
+    expect(link).toHaveAttribute('href', `https://wa.me/919876543210?text=${encodeURIComponent(message)}`);
+    expect(link.getAttribute('href')).not.toContain('King');
+    expect(screen.getByText('Outstanding balance')).toBeInTheDocument();
+    expect(screen.getByText('$75.00')).toBeInTheDocument();
+    expect(screen.getByText('Partially paid')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Cancel order/i })).not.toBeInTheDocument();
+  });
+});
+
 describe('OrderDetail discount line (WP-3.4)', () => {
   it('shows the coupon code and discount when the order has a discount', async () => {
     getOrderMock.mockResolvedValue(order());
