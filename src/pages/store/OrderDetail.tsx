@@ -6,6 +6,7 @@ import { getOrder, cancelOrder, enableManualUpiForOrder } from '@/api/orders';
 import { ApiError } from '@/lib/http';
 import { formatDateTime, money, orderRef, titleCase } from '@/lib/format';
 import { OrderStatusBadge, PaymentStatusBadge } from '@/components/StatusBadge';
+import { NegotiationBadge, WhatsAppHandoff } from '@/components/NegotiationSummary';
 import { OrderTotals } from '@/components/OrderTotals';
 import { Divided, InfoRow, OrderLine, SummarySection } from '@/components/summary';
 import { ManualUpiPaymentView } from '@/components/payment/ManualUpiPaymentView';
@@ -154,7 +155,7 @@ export default function OrderDetail() {
 
   const a = order.shippingAddress;
   const firstName = (a?.name || '').trim().split(/\s+/)[0];
-  const canCancel = order.status === 'PENDING' || order.status === 'PROCESSING';
+  const canCancel = (order.status === 'PENDING' || order.status === 'PROCESSING') && !(order.negotiation && order.negotiation.receivedAmount > 0);
   const itemCount = order.items.reduce((n, it) => n + it.quantity, 0);
 
   return (
@@ -184,6 +185,8 @@ export default function OrderDetail() {
         )}
       </header>
 
+      {order.negotiation && <WhatsAppHandoff negotiation={order.negotiation} currency={order.currency} />}
+
       <SummarySection
         title={`Items ordered${itemCount > 1 ? ` · ${itemCount}` : ''}`}
         bodyClassName="px-5 py-1"
@@ -210,12 +213,13 @@ export default function OrderDetail() {
           </InfoRow>
           <InfoRow label="Ordered on">{formatDateTime(order.createdAt)}</InfoRow>
           <InfoRow label="Status">
-            <OrderStatusBadge status={order.status} audience="customer" />
+            {order.negotiation?.state === 'AWAITING_AGREEMENT' ? <NegotiationBadge state={order.negotiation.state} /> : <OrderStatusBadge status={order.status} audience="customer" />}
           </InfoRow>
           <InfoRow label="Payment">
             <span className="inline-flex items-center gap-2">
-              {order.paymentMethod === 'MANUAL_UPI' ? 'Manual UPI' : titleCase(order.paymentMethod)}
-              <PaymentStatusBadge status={order.paymentStatus} />
+              {order.negotiation ? 'Over WhatsApp' : order.paymentMethod === 'MANUAL_UPI' ? 'Manual UPI' : titleCase(order.paymentMethod)}
+              {order.negotiation && order.negotiation.receivedAmount > 0 && (order.negotiation.outstandingAmount ?? 0) > 0
+                ? <span className="text-warning-300">Partially paid</span> : <PaymentStatusBadge status={order.paymentStatus} />}
             </span>
           </InfoRow>
           <InfoRow label="Last updated">{formatDateTime(order.updatedAt)}</InfoRow>

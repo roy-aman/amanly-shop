@@ -123,6 +123,7 @@ export default function AdminSettings() {
           <CommerceCard store={data} />
           <PaymentsCard store={data} />
           <UpiAppsCard store={data} />
+          <WhatsappCheckoutCard store={data} />
           <WhatsappCard store={data} />
         </div>
       </SectionFoldProvider>
@@ -1079,6 +1080,56 @@ function UpiAppsCard({ store }: { store: StoreSettingsResponse }) {
       </form>
     </SettingsSection>
   );
+}
+
+function WhatsappCheckoutCard({ store }: { store: StoreSettingsResponse }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const fold = useSectionFold('whatsapp-checkout', false);
+  const [enabled, setEnabled] = useState(!!store.whatsappCheckoutEnabled);
+  const [number, setNumber] = useState(store.whatsappCheckoutNumber ?? '');
+  const [error, setError] = useState('');
+  useEffect(() => {
+    setEnabled(!!store.whatsappCheckoutEnabled);
+    setNumber(store.whatsappCheckoutNumber ?? '');
+  }, [store.whatsappCheckoutEnabled, store.whatsappCheckoutNumber]);
+  const mutation = useMutation({
+    mutationFn: () => adminStore.updateWhatsappCheckout({ enabled, number: number.trim() || null }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['admin', 'store'] });
+      qc.invalidateQueries({ queryKey: ['public-store'] });
+      toast.success('WhatsApp checkout saved');
+      fold.markSaved();
+    },
+    onError: (e) => setError(e instanceof Error ? e.message : 'Could not save checkout settings.'),
+  });
+  function submit(e: FormEvent) {
+    e.preventDefault();
+    const phone = number.trim();
+    if ((enabled || phone) && !/^\+[1-9][0-9]{7,14}$/.test(phone)) {
+      setError('Enter an international WhatsApp number, including the country code.');
+      return;
+    }
+    setError('');
+    mutation.mutate();
+  }
+  return <SettingsSection
+    icon={<MessageCircle className="h-4 w-4 text-emerald-400" />}
+    title="WhatsApp checkout handoff"
+    badge={<Badge tone={store.whatsappCheckoutEnabled ? 'green' : 'gray'}>{store.whatsappCheckoutEnabled ? 'Enabled' : 'Disabled'}</Badge>}
+    summary={store.whatsappCheckoutEnabled ? `Customers discuss orders at ${store.whatsappCheckoutNumber}` : 'Discuss on WhatsApp is unavailable at checkout'}
+    open={fold.open} onToggle={() => fold.setOpen((o) => !o)} dirty={fold.dirty} onEdited={fold.markEdited}>
+    <form className="space-y-4" onSubmit={submit}>
+      <label className="flex items-center gap-2 text-sm text-slate-300">
+        <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} /> Enable Discuss on WhatsApp at checkout
+      </label>
+      <Field label="Checkout WhatsApp number" hint="Use the number that receives customer order discussions. Include the country code." error={error}>
+        <Input aria-label="Checkout WhatsApp number" type="tel" value={number} onChange={(e) => setNumber(e.target.value)} placeholder="+919876543210" />
+      </Field>
+      <p className="text-xs text-slate-400">The customer saves an order request and opens a WhatsApp draft. Automated WhatsApp settings are managed separately.</p>
+      <Button type="submit" loading={mutation.isPending}>Save WhatsApp checkout</Button>
+    </form>
+  </SettingsSection>;
 }
 
 // ── WhatsApp ──────────────────────────────────────────────────────────

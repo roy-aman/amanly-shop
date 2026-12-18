@@ -1,15 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, CreditCard, MapPin, Plus, QrCode, Store as StoreIcon, Tag, Truck, Wallet } from 'lucide-react';
+import { AlertTriangle, CreditCard, MapPin, MessageCircle, Plus, QrCode, Store as StoreIcon, Tag, Truck, Wallet } from 'lucide-react';
 import { getPublicStore } from '@/api/store';
 import { addToCart, getCart } from '@/api/cart';
-import { cancelOrder, placeOrder, verifyRazorpayPayment } from '@/api/orders';
+import { cancelOrder, placeOrder, recoverCheckoutRequest, verifyRazorpayPayment } from '@/api/orders';
 import { validateCoupon } from '@/api/coupons';
 import { addAddress, listAddresses } from '@/api/addresses';
 import { loadRazorpay } from '@/lib/razorpay';
 import { clearStoredCoupon, getStoredCoupon } from '@/lib/couponStorage';
-import { ApiError } from '@/lib/http';
+import { ApiError, TokenStore } from '@/lib/http';
+import { newCheckoutKey } from '@/lib/whatsappCheckout';
 import { money } from '@/lib/format';
 import { estimateCartTotals } from '@/lib/totals';
 import { useDocumentTitle } from '@/lib/useDocumentTitle';
@@ -133,6 +134,46 @@ export default function Checkout() {
   const savedAddresses = useMemo(() => addressesQuery.data ?? [], [addressesQuery.data]);
   const store = storeQuery.data;
   const cart = cartQuery.data;
+  const recoveryStorageKey = store?.slug ? `amanly-whatsapp-checkout:${store.slug}:${TokenStore.getUser()?.id ?? 'visitor'}` : null;
+  const pendingKey = useRef<string | null>(null);
+  const [recoveryKey, setRecoveryKey] = useState<string | null>(null);
+  const [recoveryReady, setRecoveryReady] = useState(false);
+  const [recoveryAbsent, setRecoveryAbsent] = useState(false);
+  useEffect(() => {
+    if (!recoveryStorageKey) return;
+    try { pendingKey.current = sessionStorage.getItem(recoveryStorageKey); } catch { pendingKey.current = null; }
+    setRecoveryKey(pendingKey.current);
+    setRecoveryAbsent(false);
+    setRecoveryReady(true);
+  }, [recoveryStorageKey]);
+  const recoveryQuery = useQuery({
+    queryKey: ['whatsapp-checkout-recovery', recoveryStorageKey, recoveryKey],
+    queryFn: () => recoverCheckoutRequest(recoveryKey!),
+    enabled: !!recoveryKey,
+    retry: false,
+  });
+  function clearPendingCheckout() {
+    pendingKey.current = null;
+    setRecoveryAbsent(false);
+    if (recoveryStorageKey) {
+      try { sessionStorage.removeItem(recoveryStorageKey); } catch { /* Storage may be unavailable. */ }
+    }
+  }
+  useEffect(() => {
+    if (!recoveryKey) return;
+    if (recoveryQuery.data) {
+      clearPendingCheckout();
+      clearStoredCoupon();
+      queryClient.setQueryData(['order', recoveryQuery.data.id], recoveryQuery.data);
+      void queryClient.invalidateQueries({ queryKey: ['cart'] });
+      void queryClient.invalidateQueries({ queryKey: ['orders'] });
+      navigate(`/orders/${recoveryQuery.data.id}`, { replace: true });
+    } else if (recoveryQuery.error instanceof ApiError && recoveryQuery.error.status === 404) {
+      // Reuse the key on a new attempt, in case the first request is still completing.
+      setRecoveryAbsent(true);
+      setRecoveryKey(null);
+    }
+  }, [recoveryKey, recoveryQuery.data, recoveryQuery.error, navigate]);
 
   // ── Coupon carry-through (WP-3.4) ─────────────────────────────────────
   // A coupon applied on the Cart page is persisted; re-validate it against the
@@ -280,6 +321,7 @@ export default function Checkout() {
   const onlineEnabled = !!store?.onlinePaymentEnabled;
   const manualUpiEnabled = !!store?.manualUpiEnabled;
   const pickupEnabled = !!store?.pickupEnabled;
+  const whatsappCheckoutEnabled = !!store?.whatsappCheckoutEnabled && !!store.whatsappCheckoutNumber;
 
   // The shop's own UPI id belongs to some app — @okaxis to Google Pay, @ybl to PhonePe — and that
   // is a fact about ITS bank account, not a requirement on the customer: upi://pay is an open
@@ -305,11 +347,10 @@ export default function Checkout() {
       });
     if (codEnabled)
       opts.push({ value: 'CASH', label: 'Cash on Delivery', desc: 'Pay when your order arrives', icon: Wallet });
-    // No flag on → fall back to COD so a store is never un-checkoutable.
-    if (opts.length === 0)
-      opts.push({ value: 'CASH', label: 'Cash on Delivery', desc: 'Pay when your order arrives', icon: Wallet });
+    if (whatsappCheckoutEnabled)
+      opts.push({ value: 'NEGOTIATED', label: 'Discuss on WhatsApp', desc: 'Save a request and discuss pricing and payment with the store', icon: MessageCircle });
     return opts;
-  }, [codEnabled, onlineEnabled, manualUpiEnabled, upiTokenVerification]);
+  }, [codEnabled, onlineEnabled, manualUpiEnabled, upiTokenVerification, whatsappCheckoutEnabled]);
 
   // Preselect the default (or first) saved address once addresses load.
   useEffect(() => {
@@ -322,7 +363,7 @@ export default function Checkout() {
   // actually picks one themselves — after that their choice sticks even as store data settles.
   const paymentMethodTouched = useRef(false);
   useEffect(() => {
-    if (paymentMethodTouched.current) return;
+    if (paymentMethodTouched.current && methods.some((method) => method.value === paymentMethod)) return;
     if (methods.length && methods[0].value !== paymentMethod) setPaymentMethod(methods[0].value);
   }, [methods, paymentMethod]);
 
@@ -338,7 +379,7 @@ export default function Checkout() {
   // success and undoes the navigation the flow just performed.
   useEffect(() => {
     if (
-      cartQuery.isSuccess &&
+      recoveryReady && !recoveryKey && cartQuery.isSuccess &&
       (!cart || cart.items.length === 0) &&
       !manualUpiOrder &&
       !restoringCart &&
@@ -346,7 +387,7 @@ export default function Checkout() {
     ) {
       navigate('/cart', { replace: true });
     }
-  }, [cartQuery.isSuccess, cart, navigate, manualUpiOrder, restoringCart]);
+  }, [cartQuery.isSuccess, cart, navigate, manualUpiOrder, restoringCart, recoveryReady, recoveryKey]);
 
   // Move keyboard focus to the active step heading when the step changes.
   const stepHeadingRef = useRef<HTMLHeadingElement>(null);
@@ -421,6 +462,11 @@ export default function Checkout() {
   }
 
   async function handlePlaceOrder() {
+    if (submitting || !methods.some((method) => method.value === paymentMethod)) return;
+    if (pendingKey.current && paymentMethod !== 'NEGOTIATED') {
+      setPlaceErrors(['A previous WhatsApp request may still be pending. Check the saved request or retry Discuss on WhatsApp.']);
+      return;
+    }
     let shippingAddress: ShippingDetails;
     if (deliveryMethod === 'PICKUP') {
       if (!pickupName.trim()) {
@@ -451,10 +497,33 @@ export default function Checkout() {
     setSubmitting(true);
     // Only send a coupon the re-validation confirmed is still valid; placement
     // recomputes the discount authoritatively and rejects an invalid code.
-    const body: PlaceOrderRequest = { shippingAddress, notes: notes.trim() || null, paymentMethod, deliveryMethod };
+    const body: PlaceOrderRequest = { shippingAddress, notes: notes.trim() || null, deliveryMethod };
+    if (paymentMethod === 'NEGOTIATED') {
+      body.checkoutIntent = 'WHATSAPP_DISCUSS';
+      pendingKey.current ??= newCheckoutKey();
+      setRecoveryAbsent(false);
+      body.idempotencyKey = pendingKey.current;
+      if (recoveryStorageKey) {
+        try { sessionStorage.setItem(recoveryStorageKey, pendingKey.current); } catch { /* Storage may be unavailable. */ }
+      }
+    } else {
+      body.paymentMethod = paymentMethod;
+    }
     if (appliedCoupon) body.couponCode = appliedCoupon.code;
     try {
       const order = await placeOrder(body);
+      if (body.checkoutIntent === 'WHATSAPP_DISCUSS') {
+        completingOrder.current = true;
+        clearPendingCheckout();
+        clearStoredCoupon();
+        queryClient.setQueryData(['order', order.id], order);
+        void refresh().catch(() => undefined);
+        void queryClient.invalidateQueries({ queryKey: ['cart'] });
+        void queryClient.invalidateQueries({ queryKey: ['orders'] });
+        toast.success('Order request saved', 'Open WhatsApp to discuss your order with the store.');
+        navigate(`/orders/${order.id}`);
+        return;
+      }
 
       if (!order.paymentAction) {
         if (order.manualUpiPayment) {
@@ -532,6 +601,10 @@ export default function Checkout() {
       rzp.open();
     } catch (err) {
       setSubmitting(false);
+      if (body.checkoutIntent === 'WHATSAPP_DISCUSS' && err instanceof ApiError) {
+        if (err.status === 400) clearPendingCheckout();
+        else if (err.code === 'CHECKOUT_KEY_REUSED' && pendingKey.current) setRecoveryKey(pendingKey.current);
+      }
       if (err instanceof ApiError && err.hasFieldErrors()) {
         // Address fields were rejected server-side — surface and send the user back to fix them.
         setPlaceErrors(Object.values(err.fieldErrorMap()));
@@ -542,7 +615,16 @@ export default function Checkout() {
     }
   }
 
-  if (storeQuery.isLoading || cartQuery.isLoading || addressesQuery.isLoading) return <PageLoader />;
+  if (recoveryKey) {
+    if (recoveryQuery.isError) return <div className="mx-auto max-w-md space-y-3 p-6">
+      <p role="alert">Could not check the previous order request. Try again to avoid creating a duplicate.</p>
+      <Button onClick={() => void recoveryQuery.refetch()}>Check saved request</Button>
+      <LinkButton to="/orders" variant="ghost">View orders</LinkButton>
+    </div>;
+    return <PageLoader />;
+  }
+  if (storeQuery.isLoading || cartQuery.isLoading || addressesQuery.isLoading || (store && !recoveryReady)) return <PageLoader />;
+  if (storeQuery.isError) return <div className="space-y-3 p-6" role="alert">Could not load the store checkout methods. <Button onClick={() => void storeQuery.refetch()}>Try again</Button></div>;
   if (!cart || cart.items.length === 0) return <PageLoader />;
 
   const currency = cart.currency;
@@ -775,7 +857,7 @@ export default function Checkout() {
               </section>
 
               <section className="space-y-3 border-t border-ink-600 pt-5">
-                <h3 className="text-sm font-semibold text-slate-200">Payment method</h3>
+                <h3 className="text-sm font-semibold text-slate-200">{whatsappCheckoutEnabled ? 'Checkout method' : 'Payment method'}</h3>
                 <div className="space-y-2" role="radiogroup" aria-label="Payment method">
                   {methods.map((m) => {
                     const Icon = m.icon;
@@ -805,6 +887,8 @@ export default function Checkout() {
                     );
                   })}
                 </div>
+                {methods.length === 0 && <p role="alert" className="text-sm text-warning-300">This store has no checkout methods available right now.</p>}
+                {paymentMethod === 'NEGOTIATED' && <p className="text-sm text-slate-400">No payment is required now. Final pricing and payment will be agreed with the store.</p>}
                 {methods.length === 1 && (
                   <p className="text-xs text-slate-500">
                     {methods[0].label} is the only payment method available for this store.
@@ -831,6 +915,11 @@ export default function Checkout() {
                 </div>
               )}
 
+              {pendingKey.current && paymentMethod !== 'NEGOTIATED' && <div className="space-y-2 rounded-lg border border-ink-600 p-3 text-sm">
+                <p>Check the previous WhatsApp request before selecting another checkout method.</p>
+                <Button variant="outline" onClick={() => setRecoveryKey(pendingKey.current)}>Check saved request</Button>
+                {recoveryAbsent && <Button variant="ghost" onClick={() => { clearPendingCheckout(); setPlaceErrors([]); }}>Discard unsaved request</Button>}
+              </div>}
               {placeErrors.length > 0 && (
                 <div className="border border-danger-500/30 bg-danger-500/15 p-3 text-sm text-danger-300" role="alert">
                   <ul className="list-inside list-disc space-y-1">
@@ -857,8 +946,8 @@ export default function Checkout() {
 
             {step === 0 && <Button onClick={goToReview}>Continue to review</Button>}
             {step === 1 && (
-              <Button onClick={handlePlaceOrder} loading={submitting} size="xl">
-                Place order
+              <Button onClick={handlePlaceOrder} loading={submitting} disabled={methods.length === 0} size="xl">
+                {paymentMethod === 'NEGOTIATED' ? 'Save order request' : 'Place order'}
               </Button>
             )}
           </div>

@@ -150,6 +150,7 @@ export interface AdminOrderListParams {
   sort?: string;
   status?: OrderStatus;
   paymentStatus?: OrderPaymentStatus;
+  negotiationState?: import('@/lib/types').NegotiationState;
   userId?: string;
   dateFrom?: string; // ISO date (yyyy-MM-dd)
   dateTo?: string; // ISO date (yyyy-MM-dd), inclusive
@@ -165,6 +166,18 @@ export const adminOrders = {
   },
   updateStatus(id: string, status: OrderStatus): Promise<OrderResponse> {
     return request('PATCH', `${A}/orders/${id}/status`, { body: { status }, auth: true });
+  },
+  setAgreement(id: string, agreedTotal: number): Promise<OrderResponse> {
+    return request('PATCH', `${A}/orders/${id}/agreement`, { body: { agreedTotal }, auth: true });
+  },
+  confirmNegotiation(id: string): Promise<OrderResponse> {
+    return request('POST', `${A}/orders/${id}/confirm`, { auth: true });
+  },
+  recordReceipt(id: string, body: import('@/lib/types').OrderReceiptRequest): Promise<OrderResponse> {
+    return request('POST', `${A}/orders/${id}/receipts`, { body, auth: true });
+  },
+  reverseReceipt(id: string, receiptId: string, body: { idempotencyKey: string; reason: string }): Promise<OrderResponse> {
+    return request('POST', `${A}/orders/${id}/receipts/${receiptId}/reverse`, { body, auth: true });
   },
   updatePaymentStatus(id: string, paymentStatus: OrderPaymentStatus): Promise<OrderResponse> {
     return request('PATCH', `${A}/orders/${id}/payment-status`, { body: { paymentStatus }, auth: true });
@@ -265,6 +278,9 @@ export const adminStore = {
    *  verification alone. Turning it on with no enabled app is `UPI_APPS_NOT_CONFIGURED`. */
   updateUpiSettings(body: UpdateStoreUpiSettingsRequest): Promise<StoreUpiSettingsResponse> {
     return request('PUT', `${A}/store/upi-settings`, { body, auth: true });
+  },
+  updateWhatsappCheckout(body: { enabled: boolean; number: string | null }): Promise<StoreSettingsResponse> {
+    return request('PUT', `${A}/store/whatsapp-checkout`, { body, auth: true });
   },
   updateWhatsapp(body: UpdateWhatsappSettingsRequest): Promise<StoreSettingsResponse> {
     return request('PUT', `${A}/store/whatsapp-settings`, { body, auth: true });

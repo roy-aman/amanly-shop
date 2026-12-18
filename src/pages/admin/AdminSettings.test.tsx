@@ -17,6 +17,7 @@ vi.mock('@/api/admin', () => ({
     upiSettings: vi.fn(),
     updateUpiSettings: vi.fn(),
     updateWhatsapp: vi.fn(),
+    updateWhatsappCheckout: vi.fn(),
   },
 }));
 vi.mock('@/context/ToastContext', () => ({
@@ -74,6 +75,18 @@ describe('AdminSettings — folded sections', () => {
    * The point of the fold: a settings page is read far more often than edited, so what a section
    * is set to has to be legible without opening it.
    */
+  it('saves the dedicated checkout number without touching automated WhatsApp settings', async () => {
+    vi.mocked(adminStore.updateWhatsappCheckout).mockResolvedValue(store({ whatsappCheckoutEnabled: true, whatsappCheckoutNumber: '+919876543210' }));
+    const user = userEvent.setup();
+    renderWithProviders(<AdminSettings />);
+    await user.click(await screen.findByRole('button', { name: /WhatsApp checkout handoff/i }));
+    await user.click(screen.getByRole('checkbox', { name: /Enable Discuss on WhatsApp/i }));
+    await user.type(screen.getByRole('textbox', { name: 'Checkout WhatsApp number' }), '+919876543210');
+    await user.click(screen.getByRole('button', { name: 'Save WhatsApp checkout' }));
+    await waitFor(() => expect(adminStore.updateWhatsappCheckout).toHaveBeenCalledWith({ enabled: true, number: '+919876543210' }));
+    expect(adminStore.updateWhatsapp).not.toHaveBeenCalled();
+  });
+
   it('states what a settled section is set to without opening it', async () => {
     renderWithProviders(<AdminSettings />);
 

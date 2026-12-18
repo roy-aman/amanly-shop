@@ -5,6 +5,7 @@ import { Package } from 'lucide-react';
 import { listOrders } from '@/api/orders';
 import { formatDate, money, orderRef } from '@/lib/format';
 import { OrderStatusBadge } from '@/components/StatusBadge';
+import { NegotiationBadge } from '@/components/NegotiationSummary';
 import { EmptyState, LinkButton, Pagination } from '@/components/ui';
 import { ListSkeleton } from '@/components/RouteSkeletons';
 
@@ -62,7 +63,8 @@ export default function Orders() {
                 <span className="font-mono text-body-sm text-slate-100">
                   {orderRef(o)}
                 </span>
-                <OrderStatusBadge status={o.status} audience="customer" />
+                {o.negotiationState === 'AWAITING_AGREEMENT' ? <NegotiationBadge state={o.negotiationState} /> : <OrderStatusBadge status={o.status} audience="customer" />}
+                {o.negotiationState && o.negotiationState !== 'AWAITING_AGREEMENT' && <NegotiationBadge state={o.negotiationState} />}
               </div>
               <p className="text-caption text-slate-500">
                 {formatDate(o.createdAt)} · {o.itemCount} item{o.itemCount === 1 ? '' : 's'}
